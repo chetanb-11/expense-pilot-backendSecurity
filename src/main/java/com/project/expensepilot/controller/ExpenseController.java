@@ -1,17 +1,30 @@
 package com.project.expensepilot.controller;
 
-import com.project.expensepilot.model.Expense;
-import com.project.expensepilot.model.UserEntity;
-import com.project.expensepilot.repo.UserRepo;
-import com.project.expensepilot.service.ExpenseService;
+import java.util.List;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.CrossOrigin;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
-import java.util.List;
+import com.project.expensepilot.model.Expense;
+import com.project.expensepilot.model.UserEntity;
+import com.project.expensepilot.repo.UserRepo;
+import com.project.expensepilot.service.ExpenseService;
+import com.project.expensepilot.service.IdempotentExpenseService;
 
 @RestController
 @CrossOrigin
@@ -24,21 +37,31 @@ public class ExpenseController {
     @Autowired
     private UserRepo userRepo;
 
+    @Autowired
+    private IdempotentExpenseService idempotentExpenseService;
+
     @GetMapping("/")
-    public String greet(){
+    public String greet() {
         return "Hello World! Welcome to my ExpensePilot";
     }
 
     @PostMapping("/expense")
-    public ResponseEntity<?> createExpense(@RequestBody Expense expense) {
+    public ResponseEntity<?> createExpense(@RequestHeader(value = "Idempotency-key", required = false) String key, @RequestBody Expense expense) {
         try {
             Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
             String username = authentication.getName();
             UserEntity user = userRepo.findByUsername(username).orElseThrow(() -> new RuntimeException("User not found"));
+            if (key != null) {
+                Expense saved = idempotentExpenseService.create(user, key, expense);
+                return ResponseEntity.status(HttpStatus.CREATED).body(saved);
+            }
             expense.setUser(user);
             expenseService.addExpense(expense);
             return ResponseEntity.status(HttpStatus.CREATED).body(expense);
-        } catch (Exception e) {
+        } catch(ResponseStatusException e){
+            return ResponseEntity.status(e.getStatusCode()).body(e.getReason());
+        }
+         catch (Exception e) {
             e.printStackTrace();
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body("Failed to add expense: " + e.getMessage());
@@ -78,10 +101,10 @@ public class ExpenseController {
         }
         return new ResponseEntity<>(HttpStatus.NOT_FOUND);
     }
-    
+
     @GetMapping("/health")
     public ResponseEntity<String> health() {
         return new ResponseEntity<>("OK", HttpStatus.OK);
     }
-    
+
 }
